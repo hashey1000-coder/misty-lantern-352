@@ -1,0 +1,14 @@
+{
+  "name": "ez2todayresult",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node --test",
+    "build": "node build.mjs",
+    "dev": "node scripts/serve.mjs 5490",
+    "update": "node scripts/update.mjs",
+    "backfill": "node scripts/backfill.mjs"
+  }
+}

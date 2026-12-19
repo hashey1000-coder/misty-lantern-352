@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "ez2todayresult", "runtimeExecutable": "node", "runtimeArgs": ["scripts/serve.mjs", "5490"], "port": 5490 }
+  ]
+}

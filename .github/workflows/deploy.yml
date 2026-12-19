@@ -1,0 +1,101 @@
+name: Deploy to ez2todayresult.ph
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: main
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Public repo: the server address, account and source addresses live in secrets (masked in logs).
+    env:
+      SFTP_HOST: ${{ secrets.SFTP_HOST }} # the server IP (the hostname fails SSH auth on this account)
+      SFTP_PORT: "2239"
+      SFTP_USER: ${{ secrets.SFTP_USER }}
+      TARGET_DIR: ez2todayresult.ph # addon-domain docroot in the account's home, not public_html
+      SITE_URL: https://ez2todayresult.ph
+      SOURCES_JSON: ${{ secrets.SOURCES_JSON }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Hide source addresses in logs
+        run: node scripts/mask-sources.mjs
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Check the build
+        run: |
+          n=$(find dist -name index.html | wc -l)
+          echo "$n pages"
+          test "$n" -ge 500 || { echo "::error::only $n pages built"; exit 1; }
+          for f in index.html 404.html sitemap.xml robots.txt .htaccess favicon.svg data/today.json assets/app.js assets/site.css; do
+            test -s "dist/$f" || { echo "::error::dist/$f missing"; exit 1; }
+          done
+
+      - name: Install lftp
+        run: |
+          for i in 1 2 3; do
+            # apt update inside every retry: some runners boot with stale package lists
+            sudo apt-get update -qq && sudo apt-get install -y -qq lftp && exit 0
+            echo "lftp install attempt $i failed, retrying..."; sleep 10
+          done
+          exit 1
+
+      - name: Set up SSH key
+        env:
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+        run: |
+          test -n "$SSH_KEY" || { echo "::error::CPANEL_SSH_KEY secret is not set"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          for i in 1 2 3; do
+            if timeout 30 ssh-keyscan -p "$SFTP_PORT" "$SFTP_HOST" >> ~/.ssh/known_hosts 2>/dev/null && [ -s ~/.ssh/known_hosts ]; then exit 0; fi
+            echo "keyscan attempt $i failed, retrying..."; sleep 15
+          done
+          echo "::error::Could not reach $SFTP_HOST:$SFTP_PORT (the host firewall may be blocking this runner's IP). Re-run the workflow."
+          exit 1
+
+      # Shell access is disabled on this account (ssh "cmd" exits 0 and does nothing), so this is an lftp SFTP mirror, never ssh+tar.
+      # Mirror never deletes server files (.well-known, cgi-bin, .user.ini stay).
+      # Assets first so new pages never point at missing files.
+      - name: Upload via SFTP
+        run: |
+          LFTP_SET="set sftp:connect-program 'ssh -a -x -p $SFTP_PORT -i ~/.ssh/deploy_key -o UserKnownHostsFile=~/.ssh/known_hosts'; set net:timeout 30; set net:max-retries 3; set net:reconnect-interval-base 5"
+          lftp -e "$LFTP_SET; mirror -R --parallel=4 --no-perms --verbose=1 dist/assets/ $TARGET_DIR/assets/; bye" -u "$SFTP_USER," "sftp://$SFTP_HOST"
+          lftp -e "$LFTP_SET; mirror -R --parallel=8 --no-perms --verbose=1 --exclude-glob assets/ dist/ $TARGET_DIR/; bye" -u "$SFTP_USER," "sftp://$SFTP_HOST"
+
+      # A green upload is not proof (an SFTP no-op once went green elsewhere): compare live JSON with the build.
+      - name: Verify live site
+        run: |
+          sleep 5
+          # Ask the origin directly (bypasses Cloudflare's cache and bot checks).
+          live=$(curl -fsS --max-time 20 --resolve "ez2todayresult.ph:443:$SFTP_HOST" "$SITE_URL/data/today.json?t=$(date +%s)" || true)
+          built=$(cat dist/data/today.json)
+          if [ "$(echo "$live" | jq -c '{date,v}' 2>/dev/null)" = "$(echo "$built" | jq -c '{date,v}')" ]; then
+            echo "live today.json matches the build"
+          else
+            # Warning until the domain points at the server; set repo variable LIVE_VERIFY=1 after DNS to make it fail.
+            if [ "${{ vars.LIVE_VERIFY }}" = "1" ]; then echo "::error::live today.json does not match the build. live=$live"; exit 1; fi
+            echo "::warning::live today.json does not match the build yet (DNS not pointed, or cache). live=$live"
+          fi

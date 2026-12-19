@@ -1,0 +1,83 @@
+name: Update results
+
+# Draws are at 2PM, 5PM and 9PM Philippine time = 06:00, 09:00 and 13:00 UTC.
+# Several attempts per draw (Actions cron can lag), a late pass for winner counts,
+# and a run just after midnight PHT (16:05 UTC) so the pages roll over to the new day
+# (the date in today.json changes, so the live-vs-build check below deploys it).
+on:
+  schedule:
+    - cron: "5,15,30,50 6,9,13 * * *"
+    - cron: "20 7,10,14 * * *"
+    - cron: "5 16 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SOURCES_JSON: ${{ secrets.SOURCES_JSON }}
+      ORIGIN_IP: ${{ secrets.SFTP_HOST }}
+    outputs:
+      deploy: ${{ steps.commit.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      # Exit 1 = sources disagree / a published draw changed / no source readable. The run goes red
+      # and nothing is published for the affected draw until it is resolved by hand.
+      - name: Hide source addresses in logs
+        run: node scripts/mask-sources.mjs
+
+      - name: Fetch and reconcile results
+        run: npm run update
+
+      # Runs even when the update step failed, so a conflict on one draw doesn't hold back the others.
+      - name: Commit data
+        if: ${{ !cancelled() }}
+        run: |
+          if git diff --quiet -- data/; then echo "no data change"; exit 0; fi
+          git config user.name "results-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          git commit -m "data: results $(TZ=Asia/Manila date '+%Y-%m-%d %H:%M') PHT"
+          ok=
+          for i in 1 2 3; do git push && { ok=1; break; }; git pull --rebase; done
+          [ -n "$ok" ] || { echo "::error::push failed 3 times"; exit 1; }
+
+      # Deploy whenever the live site is behind what main would build — this also retries
+      # a deploy that failed on an earlier run (ssh-keyscan / apt flakes on this host).
+      # "v" fingerprints every game's results (EZ2, Swertres and all seven lotto games), so a
+      # lotto result confirmed after the 9 PM EZ2/Swertres deploy still goes out on the next run;
+      # "date" covers the midnight roll-over.
+      - name: Decide whether to deploy
+        id: commit
+        if: ${{ !cancelled() }}
+        run: |
+          npm run build >/dev/null
+          built=$(jq -c '{date,v}' dist/data/today.json)
+          # Ask the origin server directly, not Cloudflare: a cached or bot-challenged answer would trigger needless deploys.
+          live=$(curl -fsS --max-time 20 --resolve "ez2todayresult.ph:443:$ORIGIN_IP" "https://ez2todayresult.ph/data/today.json?t=$(date +%s)" | jq -c '{date,v}' 2>/dev/null || true)
+          if [ "$built" != "$live" ]; then echo "live site is behind the build -> deploy"; echo "deploy=true" >> "$GITHUB_OUTPUT";
+          else echo "live site is current"; echo "deploy=false" >> "$GITHUB_OUTPUT"; fi
+
+  # Pushes made with GITHUB_TOKEN do not trigger other workflows, so call deploy directly.
+  deploy:
+    needs: update
+    if: ${{ !cancelled() && needs.update.outputs.deploy == 'true' }}
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: main
+    secrets: inherit
