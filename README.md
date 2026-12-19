@@ -44,7 +44,7 @@ Besides the result pages, `lib/pages/extra.mjs` builds per-draw-time, yesterday,
 
 - `.github/workflows/deploy.yml` — on push to main: test, build, lftp SFTP mirror to the `ez2todayresult.ph` docroot on the cPanel account (shell access is disabled there, so SFTP only).
 - `.github/workflows/update.yml` — cron after each draw (06/09/13 UTC, plus a late pass and a 16:05 UTC day rollover); commits `data/` and calls deploy when the origin's `data/today.json` `{date,v}` differs from the build (`v` = fingerprint of every game's results).
-- This repository is public (unlimited Actions minutes). Secrets: `CPANEL_SSH_KEY` (deploy key), `SFTP_HOST` (server IP — the hostname fails SSH auth), `SFTP_USER` (cPanel account), `SOURCES_JSON` (source addresses). Variable: `LIVE_VERIFY=1`.
+- This repository is public (unlimited Actions minutes). Secrets: `CPANEL_SSH_KEY` (deploy key), `SFTP_HOST` (server IP — the hostname fails SSH auth), `SFTP_USER` (cPanel account), `SOURCES_JSON` (source addresses). After each upload the deploy reads `data/today.json` back over SFTP and fails if it does not match the build (not over HTTP: the server's Imunify360 bot check sometimes challenges GitHub's runners).
 - Cloudflare sits in front (proxied apex + www). The workflows check the origin directly with `curl --resolve`, so Cloudflare's cache and bot checks never affect deploy decisions. HTML/JSON are sent `no-cache`, so Cloudflare does not hold stale results.
 
 ### Owner to-dos

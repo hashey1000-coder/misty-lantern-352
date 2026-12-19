@@ -72,7 +72,9 @@ jobs:
           built=$(jq -c '{date,v}' dist/data/today.json)
           # Ask the origin server directly, not Cloudflare: a cached or bot-challenged answer would trigger needless deploys.
           live=$(curl -fsS --max-time 20 --resolve "ez2todayresult.ph:443:$ORIGIN_IP" "https://ez2todayresult.ph/data/today.json?t=$(date +%s)" | jq -c '{date,v}' 2>/dev/null || true)
-          if [ "$built" != "$live" ]; then echo "live site is behind the build -> deploy"; echo "deploy=true" >> "$GITHUB_OUTPUT";
+          # An empty $live means the server answered with something other than the file (e.g. Imunify360's bot check): deploy to be safe.
+          if [ -z "$live" ]; then echo "could not read the live copy -> deploy to be safe"; echo "deploy=true" >> "$GITHUB_OUTPUT";
+          elif [ "$built" != "$live" ]; then echo "live site is behind the build -> deploy"; echo "deploy=true" >> "$GITHUB_OUTPUT";
           else echo "live site is current"; echo "deploy=false" >> "$GITHUB_OUTPUT"; fi
 
   # Pushes made with GITHUB_TOKEN do not trigger other workflows, so call deploy directly.

@@ -24,7 +24,6 @@ jobs:
       SFTP_PORT: "2239"
       SFTP_USER: ${{ secrets.SFTP_USER }}
       TARGET_DIR: ez2todayresult.ph # addon-domain docroot in the account's home, not public_html
-      SITE_URL: https://ez2todayresult.ph
       SOURCES_JSON: ${{ secrets.SOURCES_JSON }}
     steps:
       - uses: actions/checkout@v5
@@ -85,17 +84,15 @@ jobs:
           lftp -e "$LFTP_SET; mirror -R --parallel=4 --no-perms --verbose=1 dist/assets/ $TARGET_DIR/assets/; bye" -u "$SFTP_USER," "sftp://$SFTP_HOST"
           lftp -e "$LFTP_SET; mirror -R --parallel=8 --no-perms --verbose=1 --exclude-glob assets/ dist/ $TARGET_DIR/; bye" -u "$SFTP_USER," "sftp://$SFTP_HOST"
 
-      # A green upload is not proof (an SFTP no-op once went green elsewhere): compare live JSON with the build.
-      - name: Verify live site
+      # A green upload is not proof (an SFTP no-op once went green elsewhere): read today.json back over SFTP
+      # and compare it with the build. Not over HTTP: the server's bot protection (Imunify360) sometimes answers
+      # GitHub's runners with a "please wait while your request is being verified" page instead of the file.
+      - name: Verify the upload
         run: |
-          sleep 5
-          # Ask the origin directly (bypasses Cloudflare's cache and bot checks).
-          live=$(curl -fsS --max-time 20 --resolve "ez2todayresult.ph:443:$SFTP_HOST" "$SITE_URL/data/today.json?t=$(date +%s)" || true)
-          built=$(cat dist/data/today.json)
-          if [ "$(echo "$live" | jq -c '{date,v}' 2>/dev/null)" = "$(echo "$built" | jq -c '{date,v}')" ]; then
-            echo "live today.json matches the build"
+          LFTP_SET="set sftp:connect-program 'ssh -a -x -p $SFTP_PORT -i ~/.ssh/deploy_key -o UserKnownHostsFile=~/.ssh/known_hosts'; set net:timeout 30; set net:max-retries 3"
+          live=$(lftp -e "$LFTP_SET; cat $TARGET_DIR/data/today.json; bye" -u "$SFTP_USER," "sftp://$SFTP_HOST" 2>/dev/null || true)
+          if [ "$(echo "$live" | jq -c '{date,v}' 2>/dev/null)" = "$(jq -c '{date,v}' dist/data/today.json)" ]; then
+            echo "server copy of today.json matches the build"
           else
-            # Warning until the domain points at the server; set repo variable LIVE_VERIFY=1 after DNS to make it fail.
-            if [ "${{ vars.LIVE_VERIFY }}" = "1" ]; then echo "::error::live today.json does not match the build. live=$live"; exit 1; fi
-            echo "::warning::live today.json does not match the build yet (DNS not pointed, or cache). live=$live"
+            echo "::error::server copy of today.json does not match the build: $(echo "$live" | head -c 200)"; exit 1
           fi
