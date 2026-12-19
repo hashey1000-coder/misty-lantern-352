@@ -116,3 +116,19 @@ test('parseCDay accepts zero-padded days ("December 04, 2026")', () => {
   const html = '<a class="lotto-type-link" data-date="December 04, 2026" data-type="4D Lotto" href="x"><h3>4D Lotto:</h3></a> <p>5 9 3 8</p> <p class="--jackpot">P117,681.00</p>';
   assert.deepEqual(parseCDay(html, '2026-12-04').lotto['4d'], { n: [5, 9, 3, 8], jp: 117681, w: null });
 });
+
+test('parseALotto keeps the numbers when the prize and winners are still placeholders', () => {
+  const html = '<p>6D Lotto December 19, 2026 9:00 PM 7-3-8-7-2-1 First Prize ₱* Number of Winner(s) * You may also want</p>'
+    + '<p>6/42 Lotto December 19, 2026 Winning Combination 28-20-15-41-02-08 Jackpot Prize ₱ * Jackpot Winner (6 out of 6) TBA</p>';
+  const r = parseALotto(html, '2026-12-19');
+  assert.deepEqual(r['6d'], { n: [7, 3, 8, 7, 2, 1], jp: null, w: null });
+  assert.deepEqual(r['642'], { n: [28, 20, 15, 41, 2, 8], jp: null, w: null });
+});
+
+test('a draw found with a placeholder prize publishes, then gets its prize and winners on a later run', () => {
+  const a1 = { n: [7, 3, 8, 7, 2, 1], jp: null, w: null }, b = { n: [7, 3, 8, 7, 2, 1], jp: 564890.92, w: null };
+  const first = reconcileLotto('6d', undefined, a1, b);
+  assert.deepEqual(first.draw, { n: [7, 3, 8, 7, 2, 1], jp: null, w: null });
+  const later = reconcileLotto('6d', first.draw, { ...a1, jp: 564890.92, w: 0 }, b);
+  assert.deepEqual(later.draw, { n: [7, 3, 8, 7, 2, 1], jp: 564890.92, w: 0 });
+});
