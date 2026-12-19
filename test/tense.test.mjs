@@ -9,6 +9,7 @@ import { guideExtra } from '../lib/pages/extra-guides.mjs';
 const at = (pht) => {
   const ctx = makeContext({ now: new Date(`2026-12-19T${pht}:00+08:00`) });
   ctx.lotto['6d'] = { ...ctx.lotto['6d'] }; delete ctx.lotto['6d']['2026-12-19'];
+  ctx.lottoDates['6d'] = ctx.lottoDates['6d'].filter((d) => d !== '2026-12-19');
   return ctx;
 };
 const lede = (ctx) => hubPages(ctx).find((p) => p.path === '/lotto-result-today/').body.match(/<p class="lede">([^<]*)<\/p>/)[1];
