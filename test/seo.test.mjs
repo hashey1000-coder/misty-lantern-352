@@ -80,3 +80,8 @@ test('the menu panel marks the current page', () => {
   assert.match(panel, /href="\/swertres-result-today\/" aria-current="page"/);
   assert.match(panel, /href="\/6-58-ultra-lotto-result-today\/"/);
 });
+
+test('homepage carries the Google Search Console verification tag', () => {
+  const h = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8');
+  assert.match(h, /<meta name="google-site-verification" content="JbOXB5lHZImGJy6DfQsRwuU9OXNStRZpF0wggVqj9CI" \/>/);
+});
