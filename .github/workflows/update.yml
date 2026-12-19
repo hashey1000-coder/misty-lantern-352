@@ -2,12 +2,14 @@ name: Update results
 
 # Draws are at 2PM, 5PM and 9PM Philippine time = 06:00, 09:00 and 13:00 UTC.
 # Several attempts per draw (Actions cron can lag), a late pass for winner counts,
+# a 10:50 PM PHT pass (14:50 UTC) because the 9PM lotto results usually appear around 10:30-11 PM,
 # and a run just after midnight PHT (16:05 UTC) so the pages roll over to the new day
 # (the date in today.json changes, so the live-vs-build check below deploys it).
 on:
   schedule:
     - cron: "5,15,30,50 6,9,13 * * *"
     - cron: "20 7,10,14 * * *"
+    - cron: "50 14 * * *"
     - cron: "5 16 * * *"
   workflow_dispatch:
 
