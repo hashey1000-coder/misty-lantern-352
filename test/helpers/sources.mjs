@@ -8,5 +8,6 @@ export const TEST_CONFIG = {
   aHistory: { ez2: 'https://a.example.test/ez2-history/', swertres: 'https://a.example.test/swertres-history/' },
   aLotto: 'https://a.example.test/lotto-{date}/',
   cDay: 'https://c.example.test/results-{date}/',
+  dDay: 'https://d.example.test/day-{date}/',
 };
 export const SOURCES = makeSources(TEST_CONFIG);

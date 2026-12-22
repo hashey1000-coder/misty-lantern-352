@@ -15,6 +15,7 @@ node scripts/crosscheck.mjs   # compare the whole archive against source A's his
 
 - `data/ez2.json`, `data/swertres.json`: `{ "YYYY-MM-DD": [2PM, 5PM, 9PM] }`, each draw `{ "n": [...], "w": winners|null }` or `null`.
 - `scripts/update.mjs` reads two independent public result pages (source A: a day page + history table; source B: a page with inline result data). A draw is written only when A and B show the same numbers. Winner counts come from B (null → "TBA").
+- A third source (D) is a backup: when one of the usual two has no draw yet, D stands in for it, so a draw still needs two sources that agree. It never overrides a disagreement. Missed draws are retried, and keep the run red, for 7 days.
 - **Source addresses are private.** They live in the `SOURCES_JSON` repository secret (in CI) or a git-ignored `.sources.json` (locally); the shape is documented in `lib/source-config.mjs`. CI masks every address in its logs (`scripts/mask-sources.mjs`). Never commit them, and keep source names out of commit messages, issues and logs.
 - Test samples in `test/fixtures/` (`a-*`, `b-*`, `c-*`) are minimal, unbranded excerpts with the same structure the parsers read.
 - It never changes a published draw. Disagreement or a changed published draw → the run exits 1 (red in Actions) and that draw stays unpublished.
