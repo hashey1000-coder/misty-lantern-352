@@ -1,12 +1,13 @@
 // Fetches the sources for the last few days (PHT) and publishes draws two of them agree on.
-// Source D is a backup: it stands in for whichever of the usual two does not have a draw yet.
+// When the usual two differ, or one has no draw yet, the backups D and E vote as well (lib/vote.mjs).
 // Exit 1 on conflicts, or when no source could be read for a game after the first draw.
 import { pathToFileURL } from 'node:url';
-import { parseInlineData, parseADay, parseAHistory, parseALotto, parseCDay, parseDDay } from '../lib/sources.mjs';
+import { parseInlineData, parseADay, parseAHistory, parseALotto, parseCDay, parseDDay, parseEDay } from '../lib/sources.mjs';
 import { loadSourceConfig, makeSources, secretStrings } from '../lib/source-config.mjs';
-import { LOTTO_KEYS, drawsOn, reconcileLotto, staleLotto } from '../lib/lotto.mjs';
+import { LOTTO, LOTTO_KEYS, drawsOn, reconcileLotto, staleLotto, validLotto } from '../lib/lotto.mjs';
 import { NO_DRAW_DATES } from '../lib/stale.mjs';
-import { reconcile } from '../lib/reconcile.mjs';
+import { reconcile, validDraw } from '../lib/reconcile.mjs';
+import { settle } from '../lib/vote.mjs';
 import { loadGame, saveGame } from '../lib/store.mjs';
 import { phtToday, addDays, SLOTS, PHT_OFFSET_MS } from '../lib/dates.mjs';
 import { fetchText as realFetch } from '../lib/fetch.mjs';
@@ -26,6 +27,9 @@ function backupReader(fetchText, sources) {
   };
 }
 
+/** True when the usual two sources are not enough: one missing, they differ, or the winner count is still open. */
+const needsMore = (cur, [[, x], [, y]]) => !x !== !y || (x && y && key(x) !== key(y)) || (!x && !y && !cur) || (!!cur && cur.w == null);
+
 /** The seven 9 PM games: A = source A daily page, B = source C daily page, backup = source D. */
 async function updateLotto({ fetchText, sources, today, dataDir, nowMin, backup }, out) {
   const data = Object.fromEntries(LOTTO_KEYS.map((k) => [k, loadGame(`lotto-${k}`, dataDir)]));
@@ -43,13 +47,13 @@ async function updateLotto({ fetchText, sources, today, dataDir, nowMin, backup 
     const a = aHtml ? parseALotto(aHtml, iso) : {};
     const b = bHtml ? parseCDay(bHtml, iso).lotto : {};
     for (const k of due) {
-      let x = a[k] ?? null, y = b[k] ?? null;
-      const incomplete = !data[k][iso] || data[k][iso].w == null || data[k][iso].jp == null;
-      if (incomplete && (!x || !y)) {
-        const d = (await backup(iso)).lotto[k] ?? null;
-        if (!x) x = d; else y = d;
-      }
-      const r = reconcileLotto(k, data[k][iso] ?? null, x, y);
+      const cur = data[k][iso] ?? null;
+      const ok = (d) => (d && validLotto(k, d) ? d : null);
+      const cands = [['A', ok(a[k])], ['C', ok(b[k])]];
+      if (needsMore(cur, cands) || cur?.jp == null) cands.push(['D', ok((await backup(iso)).lotto[k])]);
+      const v = settle(cur, cands);
+      out.warnings.push(...v.warnings.map((w) => `${iso} ${LOTTO[k].name}: ${w}`));
+      const r = reconcileLotto(k, cur, v.b, v.a); // v.b is the one that carries the winner count
       out.conflicts.push(...r.conflicts.map((c) => `${iso} ${c}`));
       out.warnings.push(...r.warnings.map((w) => `${iso} ${w}`));
       if (r.changed && r.draw) { data[k][iso] = r.draw; dirty.add(k); }
@@ -100,13 +104,23 @@ export async function runUpdate({ fetchText = realFetch, sources = makeSources(l
       else if (!(dayA = parseADay(html, game, iso))) warnings.push(`${game} ${iso}: source A could not parse`);
       const a = mergeA(game, iso, dayA, hist[iso], warnings);
       if (iso === today && a) todayRead = true;
-      const x = [0, 1, 2].map((i) => a?.[i] ?? null), y = [0, 1, 2].map((i) => bData?.[iso]?.[i] ?? null);
+      const x = [null, null, null], y = [null, null, null];
+      let e;
       for (let i = 0; i < 3; i++) {
+        const cur = data[iso]?.[i] ?? null;
+        const ok = (d) => (d && validDraw(game, d) ? d : null);
+        const cands = [['A', ok(a?.[i])], ['B', ok(bData?.[iso]?.[i])]];
         const drawn = iso < today || nowMin >= SLOTS[i].hour * 60;
-        const incomplete = !data[iso]?.[i] || data[iso][i].w == null;
-        if (!drawn || !incomplete || (x[i] && y[i])) continue;
-        const d = (await backup(iso))[game]?.[i] ?? null;
-        if (!x[i]) x[i] = d; else y[i] = d;
+        if (drawn && needsMore(cur, cands)) {
+          if (e === undefined) {
+            const page = sources.eDay ? await fetchText(sources.eDay(game, iso)) : null;
+            e = page ? parseEDay(page, game, iso) : null;
+          }
+          cands.push(['D', ok((await backup(iso))[game]?.[i])], ['E', ok(e?.[i])]);
+        }
+        const v = settle(cur, cands);
+        warnings.push(...v.warnings.map((w) => `${iso} ${game} ${SLOTS[i].label}: ${w}`));
+        x[i] = v.a; y[i] = v.b; // y carries the winner count
       }
       const r = reconcile(game, data[iso], x, y);
       conflicts.push(...r.conflicts.map((c) => `${iso} ${c}`));

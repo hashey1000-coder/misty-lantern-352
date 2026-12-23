@@ -15,15 +15,15 @@ node scripts/crosscheck.mjs   # compare the whole archive against source A's his
 
 - `data/ez2.json`, `data/swertres.json`: `{ "YYYY-MM-DD": [2PM, 5PM, 9PM] }`, each draw `{ "n": [...], "w": winners|null }` or `null`.
 - `scripts/update.mjs` reads two independent public result pages (source A: a day page + history table; source B: a page with inline result data). A draw is written only when A and B show the same numbers. Winner counts come from B (null → "TBA").
-- A third source (D) is a backup: when one of the usual two has no draw yet, D stands in for it, so a draw still needs two sources that agree. It never overrides a disagreement. Missed draws are retried, and keep the run red, for 7 days.
+- Two backups vote when the usual two differ, or one has no draw yet: D (all games) and E (EZ2 and Swertres only). The numbers that two or more sources share win (`lib/vote.mjs`); the source that differed is named in a `warn:` line. With no majority nothing is published. Missed draws are retried, and turn the run red once they are 2 hours late, for 7 days.
 - **Source addresses are private.** They live in the `SOURCES_JSON` repository secret (in CI) or a git-ignored `.sources.json` (locally); the shape is documented in `lib/source-config.mjs`. CI masks every address in its logs (`scripts/mask-sources.mjs`). Never commit them, and keep source names out of commit messages, issues and logs.
 - Test samples in `test/fixtures/` (`a-*`, `b-*`, `c-*`) are minimal, unbranded excerpts with the same structure the parsers read.
-- It never changes a published draw. Disagreement or a changed published draw → the run exits 1 (red in Actions) and that draw stays unpublished.
+- It never changes a published draw. If two sources contradict a published draw, or none confirms it any more, the run exits 1 (red in Actions) for a check by hand. One wrong source alone is only a warning.
 - pcso.gov.ph blocks scripts (Akamai); we do not try to get around that. Use it by hand in a browser to settle disputes: <https://www.pcso.gov.ph/SearchLottoResult.aspx>.
 
 ### When the update run goes red
 
-Two causes: `CONFLICT:` (sources disagree, or a source changed a published draw) or `ERROR: still unpublished 2h+ after the draw` (a source is down, frozen or wrong — check the `warn:` lines to see which). Holy Week and other announced no-draw days go in `NO_DRAW_DATES` in `lib/stale.mjs`.
+Two causes: `CONFLICT:` (the sources contradict a published draw) or `ERROR: still unpublished 2h+ after the draw` (no two sources agree yet, or they are down or frozen — check the `warn:` lines to see which). Holy Week and other announced no-draw days go in `NO_DRAW_DATES` in `lib/stale.mjs`.
 
 1. Read the `CONFLICT:` / `ERROR:` lines in the run log.
 2. Check the draw on PCSO's search page in a browser.
