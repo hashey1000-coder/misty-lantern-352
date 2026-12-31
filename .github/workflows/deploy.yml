@@ -21,7 +21,7 @@ jobs:
     # Public repo: the server address, account and source addresses live in secrets (masked in logs).
     env:
       SFTP_HOST: ${{ secrets.SFTP_HOST }} # the server IP (the hostname fails SSH auth on this account)
-      SFTP_PORT: "2239"
+      SFTP_PORT: "22"
       SFTP_USER: ${{ secrets.SFTP_USER }}
       TARGET_DIR: ez2todayresult.ph # addon-domain docroot in the account's home, not public_html
       SOURCES_JSON: ${{ secrets.SOURCES_JSON }}
